@@ -1,6 +1,6 @@
 # YATIRIM RADARI - Telegram botu (Claude kullanmaz)
 # GitHub Actions her saat bir kez çalıştırır. Token ve e-posta GitHub "Secrets" bölümünden gelir, buraya yazma.
-import html, json, os, re, statistics, sys, time
+import html, json, os, re, statistics, subprocess, sys, time
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -936,6 +936,8 @@ def saatlik():
 def main():
     if not (TELEGRAM_TOKEN and TELEGRAM_CHAT_ID and SEC_EPOSTA):
         sys.exit("GitHub Secrets eksik: TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, SEC_EPOSTA")
+    if os.environ.get("GITHUB_ACTIONS"):   # sırada beklerken önceki çalışmanın kaydettiği durumu al, yoksa kayıtlar çakışır
+        subprocess.run(["git", "pull", "-q", "--ff-only"], check=False, timeout=120)
     komut = sys.argv[1] if len(sys.argv) > 1 else "saatlik"
     dun = simdi().date() - timedelta(days=1)
     {"saatlik": saatlik, "bilanco": bilanco_raporu,
