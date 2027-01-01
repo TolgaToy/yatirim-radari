@@ -81,9 +81,19 @@ def gonder(metin):                 # kartları (boş satırla ayrılmış blokla
     for p in parcalar + ["\n\n".join(simdiki)]:
         if not p:
             continue
-        r = requests.post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage", timeout=30,
-                          json={"chat_id": TELEGRAM_CHAT_ID, "text": p, "parse_mode": "HTML",
-                                "disable_web_page_preview": True})
+        for deneme in range(4):    # Telegram bağlantısı koparsa ya da "yavaşla" derse yeniden dene
+            try:
+                r = requests.post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage", timeout=30,
+                                  json={"chat_id": TELEGRAM_CHAT_ID, "text": p, "parse_mode": "HTML",
+                                        "disable_web_page_preview": True})
+            except requests.RequestException as e:
+                if deneme == 3:
+                    raise RuntimeError(f"Telegram'a ulaşılamadı: {type(e).__name__}") from None
+                time.sleep(5 * (deneme + 1))
+                continue
+            if r.status_code != 429:
+                break
+            time.sleep(min(60, r.json().get("parameters", {}).get("retry_after", 10)) + 1)
         if r.status_code != 200:
             raise RuntimeError(f"Telegram hatası {r.status_code}: {r.text[:200]}")
         time.sleep(1.1)
