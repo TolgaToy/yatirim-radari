@@ -138,18 +138,8 @@ def para(x, usd=False):            # 455,00 TL / 210,00 $
     return f"{tr(x)} {'$' if usd else 'TL'}"
 
 
-def buyuk(x, usd=False):           # 466,80 milyar TL / 3,20 trilyon $
-    for b, ad in ((1e12, "trilyon"), (1e9, "milyar"), (1e6, "milyon")):
-        if abs(x) >= b:
-            return f"{tr(x / b)} {ad} {'$' if usd else 'TL'}"
-    return para(x, usd)
-
-
-def fiyat_satiri(o):               # hisse fiyatı ve şirketin piyasa değeri
-    y = [f"💰 Hisse fiyatı: <b>{para(o['fiyat'], o.get('usd'))}</b>"] if o.get("fiyat") else []
-    if o.get("pdeg"):
-        y.append(f"🏦 Piyasa değeri: <b>{buyuk(o['pdeg'], o.get('usd'))}</b>")
-    return "\n".join(y)
+def fiyat_satiri(o):
+    return f"💰 Hisse fiyatı: <b>{para(o['fiyat'], o.get('usd'))}</b>" if o.get("fiyat") else ""
 
 
 def yuzde(x):                      # %+33
@@ -432,7 +422,7 @@ def haber_yaz(h):                  # haberin altına güncel fiyatı ve son bila
     i, eski = info(h["kod"] + ("" if usd else ".IS")), o.get("fiyat")
     yeni, canli_mi = i.get("currentPrice"), False
     if yeni:
-        o.update(fiyat=yeni, usd=usd, pdeg=i.get("marketCap"))
+        o.update(fiyat=yeni, usd=usd)
         canli_mi = True
         if o.get("hdf") and eski and 0.5 < yeni / eski < 2:    # hedef farkını güncel fiyata göre yenile
             o["hdf"] = [*o["hdf"][:4], round(100 * (o["hdf"][0] / yeni - 1), 1)]
@@ -875,7 +865,7 @@ def bilanco_raporu():
                     o["tavsiye"] = [f"{v}: {n}" for v, n in statistics_say(list(son.values())[:h[3]]) if v != "tavsiye yok"]
         for o in veri:
             kayit[o["kod"]] = {a: round(o[a], 2) if isinstance(o[a], float) else o[a]
-                               for a in ("fiyat", "pdeg", "fk", "fk_m", "fk_t", "pd", "pd_m", "pd_t", "pio", "hdf", "adil", "usd") if o.get(a) is not None}
+                               for a in ("fiyat", "fk", "fk_m", "fk_t", "pd", "pd_m", "pd_t", "pio", "hdf", "adil", "usd") if o.get(a) is not None}
         y.append(f"━━━━━━━━━━━━━━\n{bayrak} <b>{baslik}</b>\n━━━━━━━━━━━━━━\n{len(veri)}/{len(liste)} şirket okundu")
 
         one = sorted((o for o in veri if guclu(o)), key=lambda o: -o["hdf"][4])[:10]
