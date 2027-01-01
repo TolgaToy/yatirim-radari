@@ -51,15 +51,22 @@ simdi = lambda: datetime.now(TSI)
 # ---------- yardımcılar ----------
 def istek(method, url, **k):
     k.setdefault("headers", UA)
-    for i in range(3):
+    hata = yavas = 0
+    while True:
         try:
             r = requests.request(method, url, timeout=40, **k)
+            if r.status_code == 429 and yavas < 6:     # site "yavaşla" diyor: bekle, yeniden dene
+                yavas += 1
+                bekle = r.headers.get("Retry-After", "")
+                time.sleep(min(120, int(bekle)) + 1 if bekle.isdigit() else 20 * yavas)
+                continue
             r.raise_for_status()
             return r
         except requests.RequestException:
-            if i == 2:
+            hata += 1
+            if hata == 3 or yavas >= 6:
                 raise
-            time.sleep(3 * (i + 1))
+            time.sleep(3 * hata)
 
 
 def gonder(metin):                 # kartları (boş satırla ayrılmış blokları) ortadan bölmeden parçalar
@@ -387,7 +394,7 @@ def kap_yaz(h):
                 y = [tarihler(t) if h["kural"] == 2 else "", etiket(h["ozet"] + " " + ac) if h["kural"] == 5 else "", alinti]
         except Exception as e:
             print("Ayrıntı okunamadı:", h["id"], e)
-        time.sleep(0.4)
+        time.sleep(3)            # KAP hız sınırı
     baslik = h["ozet"] if len(h["ozet"]) > 3 and h["ozet"] != h["konu"] else h["konu"]
     return "\n".join([f"🏢 <b>{h['kod']}</b>", f"📰 <b>{esc(baslik)}</b>",
                       f"🕐 {h['zaman']:%d.%m.%Y %H:%M} · <a href=\"{KAP}/tr/Bildirim/{h['no']}\">KAP</a>"] + [x for x in y if x])
