@@ -9,7 +9,10 @@ import requests
 import yfinance as yf
 
 # ================== AYARLAR ==================
-HABER_YOK_MESAJI = True           # False: saatlik "haber yok" mesajı gelmez
+HABER_YOK_MESAJI = False          # True: haber olmayan saatlerde de "haber yok" mesajı gelir
+SADECE_ONEMLI = True              # False: önemsiz görünen bildirimler de gelir
+GERI_ALIM_ALT_SINIR = 25e6        # bu tutarın (TL) altındaki günlük geri alımlar gelmez; PD/DD 1'in altındaysa sınır 5 milyon
+CIRO_ALT_SINIR = 1                # cironun %1'inden küçük sözleşmeler gelmez
 ESIK = {"Kripto": 5, "Emtia": 3, "Döviz": 1, "Endeks": 2, "Faiz": 3}   # günlük % hareket eşiği
 # =============================================
 
@@ -32,6 +35,84 @@ VARLIK = {
     "Faiz": {"ABD 10 yıllık tahvil faizi": "^TNX"},
     "Döviz": {"USD/TRY": "TRY=X", "EUR/USD": "EURUSD=X", "USD/JPY": "JPY=X", "USD/CNY": "CNY=X", "Dolar endeksi": "DX-Y.NYB"},
     "Endeks": {"S&P 500": "^GSPC", "Nasdaq 100": "^NDX", "BIST 100": "XU100.IS", "DAX": "^GDAXI", "Nikkei": "^N225"}}
+# Sektörler: "|" işaretinden sonrakiler endeks dışından, yalnız kıyas için okunan benzer şirketler
+SEKTOR_BIST = """
+Havacılık: THYAO PGSUS TAVHL | CLEBI
+Savunma sanayi: ASELS ALTNY OTKAR KATMR | SDTTR ONRYT PAPIL PATEK
+Banka: AKBNK GARAN ISCTR YKBNK VAKBN HALKB TSKB ALBRK | SKBNK QNBTR ICBCT
+Sigorta ve emeklilik: ANSGR ANHYT TURSG | AKGRT AGESA RAYSG
+Aracı kurum: ISMEN | INFO GEDIK OSMEN SKYMD A1CAP
+Holding: KCHOL SAHOL AGHOL ALARK DOHOL ECZYT GLYHO BERA BINHO PAHOL BRYAT | GSDHO NTHOL POLHO
+İnşaat ve taahhüt: ENKAI TKFEN GLRMK | ORGE
+Gayrimenkul (GYO): EKGYO SNGYO TRGYO RGYAS | ISGYO HLGYO OZKGY AKFGY ZRGYO RYGYO
+Çimento: AKCNS CIMSA OYAKC BTCIM LMKDC | NUHCM BUCIM AFYON GOLTS KONYA BSOKE
+Demir çelik ve metal: EREGL ISDMR KRDMD BRSAN KCAER TCKRC SARKY | CEMTS IZMDC TUCLK
+Otomotiv: FROTO TOASO TTRAK KARSN DOAS | ASUZU TMSN
+Otomotiv yan sanayi: EGEEN KORDS | BRISA GOODY BFREN JANTS PARSN
+Yapı malzemesi ve cam: SISE EUREN | EGSER QUAGR USAK
+Elektrik üretimi: AKSEN ZOREN ODAS GWIND AKFYE CANTE ENTRA | AYDEM MAGEN BIOEN NATEN ESEN
+Elektrik ve gaz dağıtımı: ENJSA AHGAZ ENERY | BASGZ
+Elektrik ve güneş ekipmanı: ASTOR CWENE | EUPWR SMRTG ALFAS GESAN YEOTK KONTR
+Petrol ve petrokimya: TUPRS PETKM AYGAZ | TRCAS
+Kimya ve elyaf: SASA AKSA | ALKIM DYOBY
+Gübre ve tarım: GUBRF HEKTS EGGUB | BAGFS TARKM
+Madencilik: TRALT TRMET TRENJ CVKMD | PRKME
+Telekom: TCELL TTKOM
+Gıda ve içecek: CCOLA AEFES ULKER TUKAS OBAMS TABGD | PETUN TATGD PNSUT BIGCH
+Perakende: BIMAS MGROS SOKM | CRFSA BIZIM GMTAS
+Giyim: MAVI | VAKKO SUWEN KOTON
+Dayanıklı tüketim: ARCLK VESTL | VESBE
+Sağlık hizmeti: MPARK | LKMNH EGEPO
+İlaç ve sağlık ürünleri: ECILC ORZAX | DEVA SELEC GENIL TRILC
+Taşımacılık: RYSAS GRSEL | TLMAN HOROZ PASEU
+Bilişim: ATATP ARDYZ | LOGO LINK FONET INDES ARENA KFEIN
+Spor kulübü: FENER GSRAY | BJKAS TSPOR
+"""
+SEKTOR_NASDAQ = """
+Yarı iletken: NVDA AMD AVGO QCOM TXN ADI INTC MRVL NXPI MPWR ARM ALAB | ON MCHP
+Çip üretim ekipmanı: AMAT LRCX KLAC ASML TER
+Bellek ve depolama: MU SNDK STX WDC | NTAP
+Büyük teknoloji: AAPL MSFT GOOGL AMZN META
+Ağ ve optik: CSCO LITE | ANET CIEN COHR
+Yazılım: ADBE INTU ADSK WDAY ROP DDOG PLTR SNPS CDNS APP | CRM NOW ORCL
+Siber güvenlik: CRWD PANW FTNT | ZS OKTA CHKP
+Medya ve oyun: NFLX TTWO | EA DIS SPOT WBD
+E-ticaret ve teslimat: MELI PDD SHOP DASH | EBAY UBER
+Seyahat ve otel: ABNB BKNG MAR HLT | EXPE H
+Ödeme: PYPL | V MA FISV GPN
+İş hizmetleri: ADP PAYX CTAS TRI CPRT | VRSK
+Perakende: COST WMT ROST ORLY | TGT TJX AZO
+Restoran: SBUX | MCD CMG YUM
+Gıda ve içecek: PEP KDP MDLZ MNST CCEP | KO KHC
+Biyoteknoloji ve ilaç: AMGN GILD REGN VRTX MRNA | BIIB PFE MRK
+Tıbbi cihaz ve tanı: ISRG IDXX GEHC MDLN | ABT MDT SYK
+Elektrik: AEP XEL EXC CEG | DUK SO
+Petrol ve gaz: FANG BKR | COP EOG SLB HAL
+Sanayi: HON | MMM ETN ITW EMR
+Uzay ve savunma: RKLB SPCX AXON HONA | LMT RTX NOC GD
+Demiryolu: CSX | UNP NSC
+Ağır taşıt: PCAR | CAT DE CMI
+Sanayi dağıtımı: FAST | GWW URI
+İnşaat ve altyapı: FER | J ACM PWR
+Sanayi gazı ve kimya: LIN | APD ECL SHW
+Otomobil: TSLA GM | F TM STLA
+Telekom: TMUS CMCSA | VZ T CHTR
+Bitcoin şirketi: MSTR | COIN MARA
+Ev ve kişisel bakım: KMB | PG CL CHD
+Bulut altyapısı: NBIS | CRWV DOCN
+"""
+
+
+def sektor_coz(metin):
+    grup, ek = {}, []
+    for satir in metin.strip().splitlines():
+        ad, kodlar = satir.split(":", 1)
+        endeks, _, dis = kodlar.partition("|")
+        ek += dis.split()
+        grup.update({k: ad for k in endeks.split() + dis.split()})
+    return grup, ek
+
+
 KURAL = {1: "Pay geri alımları", 2: "Bedelsiz/bedelli sermaye işlemleri", 3: "Temettüler",
          4: "Büyük anlaşma, sipariş, yatırım, ihale, satın alma", 5: "Şirket fırsatları, riskler, önemli gelişmeler",
          6: "Analist görüşleri ve hedef fiyatlar", 7: "Bebek fonlar ve büyük yatırımcı pozisyonları",
@@ -43,6 +124,8 @@ SEC_MADDE = {"1.01": (4, "Önemli sözleşme"), "2.01": (4, "Satın alma/elden �
              "5.02": (5, "Yönetim değişikliği"), "8.01": (5, "Diğer önemli olay")}
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
 BAYRAK = {"NASDAQ 100": "🇺🇸", "BIST 100": "🇹🇷"}
+YONETICI_ALT_SINIR = 50000   # ABD yönetici alımlarında en düşük tutar ($)
+FIRSAT_SAYISI = {"BIST 100": 7, "NASDAQ 100": 5}
 SINIR = 15          # günlük/haftalık raporda bir başlıkta en çok kaç haber
 esc = html.escape
 simdi = lambda: datetime.now(TSI)
@@ -106,6 +189,9 @@ def gonder(metin):                 # kartları (boş satırla ayrılmış blokla
         time.sleep(1.1)
 
 
+KARTLAR = {}                       # okunan bildirimler (önemsizse boş); raporlarda KAP'tan yeniden okunmaz
+
+
 def durum_oku():
     try:
         return json.loads(DURUM.read_text(encoding="utf-8"))
@@ -115,6 +201,7 @@ def durum_oku():
 
 def durum_yaz(d):
     d["gorulen"] = d["gorulen"][-4000:]
+    d["kartlar"] = dict(list(KARTLAR.items())[-1200:])
     gecici = DURUM.with_suffix(".tmp")
     gecici.write_text(json.dumps(d), encoding="utf-8")
     gecici.replace(DURUM)
@@ -208,7 +295,7 @@ def kap_kural(b):
     if b["disclosureClass"] not in ("ODA", "FR", "DKB"):
         return None
     if k in ("Pay Alım Satım Bildirimi", "Fon Kurucusu Tarafından Yapılan Pay Alım Satım Bildirimi"):
-        return 7
+        return 7 if b["disclosureClass"] == "ODA" else None
     if b["disclosureClass"] == "DKB" or k.startswith("Pay Dış"):
         return None
     if "Geri Al" in k:
@@ -270,7 +357,7 @@ def tarihler(t):                   # sermaye işlemi ve temettü bildirimindeki 
     return "\n".join("📅 " + x for x in y)
 
 
-RISK = ("dava", "ceza", "soruşturma", "iflas", "konkordato", "temerrüt", "yangın", "durdur", "iptal", "fesih", "feshi", "haciz", "zarar", "grev")
+RISK = ("dava", "ceza", "soruşturma", "iflas", "konkordato", "temerrüt", "yangın", "durdur", "iptal", "fesih", "feshi", "haciz", "zarar", "grev", "sel baskın", "deprem", "hasar")
 FIRSAT = ("kapasite art", "yeni tesis", "yeni ürün", "ruhsat", "lisans", "patent", "üretime başla", "ihracat", "ihale kazan", "en iyi teklif", "imzalan")
 
 
@@ -288,6 +375,49 @@ def rapor_ozeti(t, n=4):           # faaliyet raporundan rakam ve hedef içeren 
         if 60 <= len(x) <= 320 and k and re.search(r"\d", x) and re.search(r"20(2[6-9]|3\d)|milyon|milyar|%", x):
             c.append((-k, i, x.strip()))
     return "\n".join("▫️ " + esc(x) for _, _, x in sorted(sorted(c)[:n], key=lambda v: v[1]))
+
+
+def buyuk_tutar(a, kod):           # metindeki en büyük tutar piyasa değerinin %2'sini geçiyor mu
+    en = 0
+    for x, k, p in re.findall(r"(\d[\d.]*(?:,\d+)?)\s*(milyon|milyar)?\s*(TL|Türk Lirası|ABD Doları|Amerikan Doları|USD|Avro|Euro|EUR)", a, re.I):
+        try:
+            en = max(en, sayi(x) * {"milyon": 1e6, "milyar": 1e9}.get(k.lower(), 1) * (1 if p.lower() in ("tl", "türk lirası") else capraz("USD", "TRY")))
+        except Exception:
+            continue
+    return en >= 0.02 * (info(kod + ".IS").get("marketCap") or 1e18)
+
+
+def baslik_kucuk(h):
+    return (h["ozet"] + " " + h["konu"]).replace("İ", "i").replace("I", "ı").lower()
+
+
+def rutin(h):                      # başlığından belli olan rutin bildirimler, hiç okunmadan elenir
+    b = baslik_kucuk(h)
+    return h["kural"] in (4, 5) and not re.search("iptali|durdur|redd", b) and bool(re.search(r"kolaylaştırılmış|tescil|sorumluluk sigortası|ruhsat|lisans genişleme|derecelendirme iptal|genel müdür yardımcısı", b))
+
+
+def onemli(h, ilk, ac):            # yatırım kararını etkilemeyecek rutin bildirimleri eler
+    oz, k = baslik_kucuk(h), h["kural"]
+    if k == 1:
+        m = re.search(r"~(\d+)~", ilk)
+        return not m or int(m[1]) >= (5e6 if "⭐" in ilk else GERI_ALIM_ALT_SINIR)
+    if k == 2:
+        return "tescil" not in oz
+    if k == 3:
+        m = re.search(r"Verim: <b>%([\d,.]+)", ilk)
+        return bool(ilk) and "ödenmeyecek" not in ilk and (not m or sayi(m[1]) >= 1)
+    if k == 4 and "Ciroya" in ilk.replace("ciroya", "Ciroya"):
+        m = re.search(r"oranı: <b>%([\d,.]+)", ilk)
+        return not m or sayi(m[1]) >= CIRO_ALT_SINIR
+    if k in (4, 5):
+        if "derece" in oz and not re.search(r"yükselt|düşür|indir", oz + ac.lower()):
+            return False
+        if re.search(r"sipariş|satın al|üretim tesis|yatırım süreci|satış süreci|franchise|genel müdür(?! yardımcı)|sel baskın|yangın|deprem|hasar", oz):
+            return True
+        return bool(etiket(h["ozet"] + " " + ac)) or buyuk_tutar(ac, h["kod"])
+    if k == 9:
+        return bool(ilk)
+    return True
 
 
 def geri_alim(t, kod):
@@ -308,7 +438,7 @@ def geri_alim(t, kod):
     pb = oranlar(kod + ".IS").get("pd")
     if pb and 0 < pb < 1:
         y.append(f"⭐ <b>GERİ ALIM + PD/DD 1'İN ALTINDA ({tr(pb)})</b>")
-    return "\n".join(y)
+    return f"~{int(tutar)}~" + "\n".join(y)
 
 
 def sozlesme(t, kod, gun):
@@ -377,13 +507,18 @@ def kap_yaz(h):
             elif h["kural"] == 3:
                 y = [temettu(t, h["kod"]), tarihler(t), alinti]
             elif h["kural"] == 9:
-                y = [rapor_ozeti(t) or "ℹ️ Önemli kısımlar otomatik çıkarılamadı; rapor bağlantıda."]
+                y = [rapor_ozeti(t)]
             elif h["kural"] == 4:
                 y = [sozlesme(t, h["kod"], h["zaman"].date()), etiket(h["ozet"] + " " + ac), alinti]
             else:
                 y = [tarihler(t) if h["kural"] == 2 else "", etiket(h["ozet"] + " " + ac) if h["kural"] == 5 else "", alinti]
+            if SADECE_ONEMLI and not onemli(h, y[0], ac):
+                time.sleep(3)
+                return ""
+            y[0] = re.sub(r"^~\d+~", "", y[0])
         except Exception as e:
             print("Ayrıntı okunamadı:", h["id"], e)
+            h["hata"] = True
         time.sleep(3)            # KAP hız sınırı
     baslik = h["ozet"] if len(h["ozet"]) > 3 and h["ozet"] != h["konu"] else h["konu"]
     return "\n".join([f"🏢 <b>{h['kod']}</b>", f"📰 <b>{esc(baslik)}</b>",
@@ -392,30 +527,100 @@ def kap_yaz(h):
 
 def oran_metni(o):                 # her oran ayrı satırda; 🟢 iyi 🟡 orta 🔴 zayıf
     usd, p, f = o.get("usd"), [], o.get("fiyat")
+    if o.get("grup"):
+        n = max(o.get("fk_n") or 0, o.get("pd_n") or 0)
+        p.append(f"🏷️ Sektör: <b>{o['grup']}</b> ({n} şirketle kıyaslandı)" if n >= 2 else f"🏷️ Sektör: <b>{o['grup']}</b> (kıyas için yeterli şirket yok)")
     for ad, et, b in (("fk", "F/K", 1), ("pd", "PD/DD", 2)):
         x, m = o.get(ad), o.get(ad + "_m")
         if x is not None:
             renk = "🔴" if x <= 0 else "⚪" if not m else "🟢" if x < 0.95 * m else "🟡" if x <= 1.05 * m else "🔴"
-            p.append(f"{renk} {et}: <b>{tr(x, b) if x > 0 else 'negatif'}</b>" + (f" ({o.get(ad + '_t', 'sektör')} {tr(m, b)})" if m else ""))
+            p.append(f"{renk} {et}: <b>{tr(x, b) if x > 0 else 'negatif'}</b>" + (f" (sektör {tr(m, b)})" if m else ""))
     if o.get("pio") is not None:
         p.append(f"{'🟢' if o['pio'] >= 7 else '🟡' if o['pio'] >= 4 else '🔴'} Piotroski: <b>{o['pio']}/9</b>")
     if o.get("hdf"):
         ort, _, _, n, y = o["hdf"][:5]
         p.append(f"{'🟢' if y >= 30 and n >= 3 else '🔴' if y < 0 else '🟡'} Kurum hedefi: <b>{para(ort, usd)} ({yuzde(y)})</b> · {n} kurum")
-    if o.get("adil"):
+    if o.get("adil") and o["adil"][1] <= 1.5 * o["adil"][0]:     # geniş aralık yanıltır, gösterme
         a, b = o["adil"][:2]
         renk = "⚪" if not f else "🟢" if f < a else "🔴" if f > b else "🟡"
         p.append(f"{renk} Adil değer: {tr(a)} - {para(b, usd)}")
     return "\n".join(p)
 
 
-def guclu(o):                      # öne çıkan: bütün ölçütler aynı yönde
+def indirim(o):                    # kendi sektörüne göre ucuzluk: 0,60 = sektörün %40 altında; kıyas yoksa None
+    r = [o[a] / o[a + "_m"] for a in ("fk", "pd") if (o.get(a) or 0) > 0 and o.get(a + "_m")]
+    if len(r) == 2:
+        return (r[0] * r[1]) ** 0.5
+    return r[0] * 1.15 if r else None      # tek ölçüt varsa daha temkinli
+
+
+def saglam(o):                     # ucuz ama bozuk şirketleri eler
+    a, b = o.get("kar_q", (None, None))
+    if (o.get("fk") or 0) < 2 or o.get("supheli") or (a is not None and a <= 0):
+        return False               # zarar ediyor ya da kâr verisi şüpheli
+    if not o["fin"] and ((o.get("kald") or 0) > 70 or (o.get("nbf") or 0) > 4):
+        return False               # borcu yüksek
+    if o.get("pio") is not None:
+        return o["pio"] >= 6
+    return bool(a and b and a > b) or o["puan"] >= 0.6
+
+
+def firsat_puani(o):
     h = o.get("hdf") or [0, 0, 0, 0, 0]
-    return (h[3] >= 3 and h[4] >= 30 and 0 < (o.get("fk") or 0) < (o.get("fk_m") or 0) and 0 < (o.get("pd") or 0) < (o.get("pd_m") or 0)
-            and (o.get("pio") if o.get("pio") is not None else 6) >= 6)
+    hedef = h[4] if h[3] >= 3 else None
+    if indirim(o) is None or indirim(o) > 0.8 or not saglam(o) or (hedef is not None and hedef < 15):
+        return None
+    return (45 * (1 - indirim(o)) + 20 * (o["pio"] / 9 if o.get("pio") is not None else 0.6)
+            + 20 * min(hedef or 0, 100) / 100 + 15 * o["puan"])
+
+
+def firsat_karti(o, sira, yeni):
+    usd, arti, eksi = o["usd"], [], []
+    for a, et, b in (("fk", "F/K", 1), ("pd", "PD/DD", 2)):
+        x, m = o.get(a), o.get(a + "_m")
+        if x and m and x > 0:
+            fark = 100 * (x / m - 1)
+            (arti if fark < 0 else eksi).append(f"{et} <b>{tr(x, b)}</b>, sektörü {tr(m, b)} (%{abs(fark):.0f} {'ucuz' if fark < 0 else 'pahalı'})")
+    if o.get("pio") is not None:
+        arti.append(f"Piotroski <b>{o['pio']}/9</b>")
+    a, b = o.get("kar_q", (None, None))
+    if a and b and b > 0:
+        fark = 100 * (a / b - 1)
+        (arti if fark > 0 else eksi).append(f"Son çeyrek kârı geçen yıla göre <b>{yuzde(fark)}</b>" + ("" if usd else " (enflasyon düşülmedi)"))
+        if fark > 300:
+            eksi.append("Kâr olağanüstü sıçramış, geçici olabilir; F/K bu yüzden düşük görünebilir")
+    elif a and b and b < 0:
+        arti.append("Geçen yılın aynı çeyreğinde zarardaydı, <b>kâra geçti</b>")
+    h = o.get("hdf")
+    if h:
+        arti.append(f"{h[3]} kurumun ortalama hedefi <b>{para(h[0], usd)} ({yuzde(h[4])})</b>")
+        if h[3] < 3:
+            eksi.append("Hedef veren kurum az")
+    else:
+        eksi.append("Hedef fiyat veren kurum bulunamadı")
+    if o.get("pot") and o["pot"] > o["fiyat"]:
+        arti.append(f"Excel potansiyeli <b>{para(o['pot'])} ({yuzde(100 * (o['pot'] / o['fiyat'] - 1))})</b>")
+    if (o.get("nbf") or 0) < 0:
+        arti.append("Kasasındaki nakit borcundan fazla")
+    elif (o.get("nbf") or 0) > 2.5:
+        eksi.append(f"Net borç/FAVÖK {tr(o['nbf'], 1)}")
+    v = o.get("satis", (None, None))
+    if (simdi().date() - o["bil"].date() if hasattr(o["bil"], "date") else simdi().date() - o["bil"]).days > 150:
+        eksi.append(f"Bulunan son bilanço {o['bil']:%m/%Y}, yenisi henüz kaynakta yok")
+    if None not in v and v[0] < v[1]:
+        eksi.append("Son çeyrek satışları geçen yılın altında")
+    return (f"{sira}. <b>{o['kod']}</b> · {o['grup']}{' 🆕' if yeni else ''}\n{fiyat_satiri(o)}\n✅ <b>Neden öne çıkıyor?</b>\n" + "\n".join("• " + x for x in arti)
+            + ("\n⚠️ <b>Dikkat</b>\n" + "\n".join("• " + x for x in eksi) if eksi else "") + f"\n📅 Bilanço: {o['bil']:%m/%Y}")
 
 
 def haber_yaz(h):                  # haberin altına güncel fiyatı ve son bilanço taramasındaki oranları ekler
+    govde = h.get("metin")
+    if not govde:
+        govde = KARTLAR[h["id"]] if h["id"] in KARTLAR else "" if SADECE_ONEMLI and rutin(h) else kap_yaz(h)
+        if not h.get("hata"):
+            KARTLAR[h["id"]] = govde
+    if not govde:                  # önemsiz bildirim
+        return ""
     kayit = durum_oku().get("oran") or {}
     o = dict(kayit.get("sirket", {}).get(h["kod"]) or {})
     usd = h["kod"] in NASDAQ
@@ -426,10 +631,10 @@ def haber_yaz(h):                  # haberin altına güncel fiyatı ve son bila
         canli_mi = True
         if o.get("hdf") and eski and 0.5 < yeni / eski < 2:    # hedef farkını güncel fiyata göre yenile
             o["hdf"] = [*o["hdf"][:4], round(100 * (o["hdf"][0] / yeni - 1), 1)]
-    ust = fiyat_satiri(o)
-    oran = oran_metni(o)
-    return ((h.get("metin") or kap_yaz(h)) + (f"\n{ust}" + ("" if canli_mi else f" ({kayit.get('tarih')})") if ust else "")
-            + (f"\n<b>📊 Şirket karnesi</b> ({kayit['tarih']})\n{oran}" if oran and kayit.get("tarih") else ""))
+    ust, oran = fiyat_satiri(o), oran_metni(o)
+    yildiz = "⭐ <b>FIRSAT LİSTENDEKİ ŞİRKET</b>\n" if h["kod"] in (durum_oku().get("firsat") or {}) else ""
+    return (yildiz + govde + (f"\n{ust}" + ("" if canli_mi else f" ({kayit.get('tarih')})") if ust else "")
+            + (f"\n<blockquote expandable><b>📊 Şirket karnesi</b> ({kayit['tarih']})\n{oran}</blockquote>" if oran and kayit.get("tarih") else ""))
 
 
 # ---------- SEC ----------
@@ -455,6 +660,29 @@ def sec_oku(t):                    # 8-K metninden geri alım, temettü, bölün
         d = re.search(r"\$ ?([\d.,]+) (billion|million)", m[0])
         return 1, "Geri alım programı kararı (gerçekleşmiş alım değil)" + (f": {d[1]} {'milyar' if d[2] == 'billion' else 'milyon'} $" if d else "")
     return None
+
+
+def yonetici_alimi(x, cik):        # Form 4: yöneticinin kendi parasıyla borsadan yaptığı alım (işlem kodu P)
+    al_ = lambda e, t: html.unescape((re.search(rf"(?s)<{e}>\s*(?:<value>)?\s*([^<]*)", t) or ["", ""])[1]).strip()
+    if int(al_("issuerCik", x) or 0) != cik:       # şirketin başka bir şirkette yaptığı işlem
+        return None
+    adet = tutar = 0
+    for t in re.findall(r"(?s)<nonDerivativeTransaction>.*?</nonDerivativeTransaction>", x):
+        try:
+            if al_("transactionCode", t) == "P" and al_("transactionAcquiredDisposedCode", t) == "A":
+                a, f = float(al_("transactionShares", t)), float(al_("transactionPricePerShare", t))
+                adet, tutar = adet + a, tutar + a * f
+        except ValueError:
+            continue
+    if tutar < YONETICI_ALT_SINIR:
+        return None
+    evet = lambda e: al_(e, x).lower() in ("1", "true")
+    un = al_("officerTitle", x)
+    un = ("CEO (genel müdür)" if re.search(r"chief executive|\bCEO\b", un, re.I) else "CFO (mali işler başkanı)" if re.search(r"chief financial|\bCFO\b", un, re.I)
+          else un if evet("isOfficer") and un else "Yönetim kurulu üyesi" if evet("isDirector") else "%10 üzeri ortak" if evet("isTenPercentOwner") else "Yönetici")
+    return (f"{'🔥' if tutar >= 1e6 else '🟢'} <b>YÖNETİCİ KENDİ HİSSESİNİ ALDI</b>\n👤 {esc(al_('rptOwnerName', x).title())} · {esc(un)}\n"
+            f"💵 Tutar: <b>{tr(tutar / 1e6) + ' milyon $' if tutar >= 1e6 else lot(tutar) + ' $'}</b>\n📦 {lot(adet)} hisse, ortalama {para(tutar / adet, True)}"
+            + ("\nℹ️ Önceden planlanmış işlem (10b5-1)" if evet("aff10b5One") else ""))
 
 
 def sec_haber(bas, bit, _c={}):
@@ -484,6 +712,36 @@ def sec_haber(bas, bit, _c={}):
                     ic = sec_oku(istek("GET", belge, headers=H).text)
                 except Exception as e:
                     print("8-K okunamadı:", s, e)
+            if form == "4":
+                try:
+                    alim = yonetici_alimi(istek("GET", re.sub(r"/xsl[^/]+/", "/", belge), headers=H).text, cik)
+                    time.sleep(0.12)
+                except Exception as e:
+                    print("Form 4 okunamadı:", s, e)
+                    alim = None
+                if alim:
+                    haberler.append({"id": "S" + no, "kural": 7, "kod": s, "zaman": z, "metin":
+                                     f"🏢 <b>{s}</b>\n{alim}\n🕐 {z:%d.%m.%Y %H:%M} · <a href=\"{belge}\">SEC</a>"})
+                continue
+            if SADECE_ONEMLI and not ic:
+                maddeler = {x for x in r["items"][i].split(",") if x in SEC_MADDE} - {"8.01"}
+                if form == "10-Q" or (form.startswith("8-K") and not maddeler):
+                    continue       # 10-Q'nun haberi sonuç açıklamasında zaten gelir; 8.01 tek başına belirsiz
+                if maddeler == {"5.02"} or form == "6-K":
+                    try:
+                        t = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", istek("GET", belge, headers=H).text)))
+                    except Exception:
+                        t = None
+                    ust_duzey = r"Chief (?:Executive|Financial) Officer"
+                    olay = r"(?:appoint|resign|retire|step(?:s|ped)? down|succe|terminat|depart)"
+                    if t is not None and form == "6-K":
+                        if not re.search(r"(?:quarter|half[- ]year|annual|financial) results", t, re.I):
+                            continue
+                        ic = (8, "Finansal sonuç açıklaması")
+                    elif t is not None and not re.search(rf"{olay}[^.]{{0,150}}{ust_duzey}|{ust_duzey}[^.]{{0,150}}{olay}", t, re.I):
+                        continue   # CEO ya da CFO değişmiyorsa rutin
+                    elif t is not None:
+                        ic = (5, "CEO ya da CFO değişikliği")
             if ic:
                 kural, ad = ic
             elif form.startswith("8-K") and m:
@@ -510,7 +768,7 @@ def analist(bas, bit):             # yalnız not değişimi veya hedefte %10+ de
             continue
         for g, r in df.iterrows():
             yeni, eski = r.get("currentPriceTarget") or 0, r.get("priorPriceTarget") or 0
-            if r["Action"] in ("up", "down") or (yeni and eski and abs(yeni / eski - 1) >= 0.10):
+            if r["Action"] in ("up", "down") or (yeni and eski and abs(yeni / eski - 1) >= (0.20 if SADECE_ONEMLI else 0.10)):
                 renk = "🟢" if r["Action"] == "up" or (r["Action"] != "down" and yeni > eski) else "🔴"
                 nt = f"{r['FromGrade']} → {r['ToGrade']}" if r["FromGrade"] != r["ToGrade"] else r["ToGrade"]
                 y.append(f"{renk} <b>{s}</b> · {esc(str(r['Firm']))}\n📝 Tavsiye: <b>{esc(str(nt))}</b>"
@@ -547,9 +805,12 @@ def kurum_raporlari(kodlar, bas, bit):   # dönemde yayımlanan BIST raporları,
                 f = info(k + ".IS").get("currentPrice")
                 fark = 100 * (x / f - 1) if f else None
                 renk = "⚪" if fark is None else "🟢" if fark >= 30 else "🟡" if fark >= 0 else "🔴"
-                y.append((g, f"{renk} <b>{k}</b> · {esc(ad)}\n📝 Tavsiye: <b>{esc(v)}</b>\n🎯 Hedef: {tr(eski) + ' → ' if eski and eski != x else ''}<b>{para(x)}</b>"
+                if SADECE_ONEMLI and (fark is None or fark < 30 or (eski and eski >= x)):
+                    continue       # yalnız yeni ya da yükseltilen, fiyatın en az %30 üstündeki hedefler
+                y.append((k, fark if fark is not None else -999, f"{renk} <b>{k}</b> · {esc(ad)}\n📝 Tavsiye: <b>{esc(v)}</b>\n🎯 Hedef: {tr(eski) + ' → ' if eski and eski != x else ''}<b>{para(x)}</b>"
                              + (f" ({yuzde(fark)})\n💰 Fiyat: {para(f)}" if f else "") + f"\n🕐 {g:%d.%m.%Y}"))
-    return [m for _, m in sorted(y, key=lambda v: v[0], reverse=True)]
+    liste = durum_oku().get("firsat") or {}
+    return [("⭐ <b>FIRSAT LİSTENDE</b>\n" if k in liste else "") + m for k, _, m in sorted(y, key=lambda v: (v[0] in liste, v[1]), reverse=True)]
 
 
 def kurum_hedefleri(kodlar):       # {kod: (ortalama, en düşük, en yüksek, kurum sayısı, kartlar)}
@@ -696,7 +957,7 @@ def oranlar(sembol, tam=False):
         kur = capraz(i.get("financialCurrency") or i["currency"], i["currency"])
         pdeg, ozs = i["marketCap"], al(qb, "Stockholders Equity")
         o = {"kod": sembol.replace(".IS", ""), "fiyat": i["currentPrice"], "pdeg": pdeg, "kur": kur,
-             "sektor": i.get("sector", "?"), "fin": i.get("sector") == "Financial Services"}
+             "alt": i.get("industry") or "?", "ad": i.get("shortName") or "", "fin": i.get("sector") == "Financial Services"}
         o["pd"] = pdeg / (ozs * kur) if ozs else None
         if not tam:
             return o
@@ -764,25 +1025,33 @@ def adil_deger(o, med):            # emsal çarpanlarıyla aralık; Excel potans
 
 
 def puanla(sirketler, bist):
-    grup = {}
+    tablo, grup, alt = sektor_coz(SEKTOR_BIST if bist else SEKTOR_NASDAQ)[0], {}, {}
+    for o in sirketler:            # endekse yeni giren şirketi, aynı işi yapanların sektörüne koy
+        if o["kod"] in tablo and o["alt"] != "?":
+            alt.setdefault(o["alt"], []).append(tablo[o["kod"]])
     for o in sirketler:
         if 0 < (o.get("fk") or 0) < 1:     # kâr ile piyasa değeri farklı para biriminde olabilir (ör. TAVHL)
             o["supheli"], o["fk"], o["kum"] = True, None, None
-        grup.setdefault(o["sektor"], []).append(o)
+        o["grup"] = tablo.get(o["kod"]) or (statistics.mode(alt[o["alt"]]) if o["alt"] in alt else None)
+        if o["grup"]:
+            grup.setdefault(o["grup"], []).append(o)
 
-    def med(o, ad):
-        akran = [x[ad] for x in grup[o["sektor"]] if (x.get(ad) or 0) > 0]
-        o[ad + "_t"] = "sektör"
-        if len(akran) < 3:         # sektörde az şirket varsa endeks medyanı
-            akran = [x[ad] for x in sirketler if (x.get(ad) or 0) > 0]
-            o[ad + "_t"] = "endeks"
+    def med(o, ad):                # kendi sektöründeki DİĞER şirketlerin ortancası; en az 2 şirket yoksa kıyas yok
+        akran = [x[ad] for x in grup.get(o["grup"], []) if x is not o and (x.get(ad) or 0) > 0]
+        o[ad + "_n"] = len(akran)
+        return statistics.median(akran) if len(akran) >= 2 else None
+
+    def med_endeks(ad):
+        akran = [x[ad] for x in sirketler if not x.get("ek") and (x.get(ad) or 0) > 0]
         return statistics.median(akran) if akran else None
 
     for o in sirketler:
         k = {}
         fk, m = o.get("fk"), med(o, "fk")
+        if fk and not m and bist:
+            k["F/K"] = 0 < fk < 10
         if fk and m:
-            sek = [x["fk"] for x in grup[o["sektor"]] if (x.get("fk") or 0) > 0]
+            sek = [x["fk"] for x in grup[o["grup"]] if (x.get("fk") or 0) > 0]
             en_dusuk = len(sek) >= 3 and fk == min(sek)
             # F/K 10'un üstünde olsa bile sektörün en düşüğüyse olumlu
             k["F/K"] = fk > 0 and (en_dusuk or (fk < m and (fk < 10 or not bist)))
@@ -820,27 +1089,16 @@ def puanla(sirketler, bist):
         o["fk_m"], o["pd_m"], o["usd"], o["adil"] = med(o, "fk"), med(o, "pd"), not bist, adil_deger(o, med)
         o["k"], o["puan"] = k, (sum(k.values()) / len(k) if len(k) >= 4 else 0)
         kum = o.get("kum")
-        if bist and kum and (fk or 0) > 0 and (o.get("pd") or 0) > 0 and m and med(o, "pd"):
-            o["pot"] = potansiyel(kum[0], o["fiyat"], o["pdeg"] / o["fiyat"], kum[1], fk, o["pd"], m, med(o, "pd"))
+        if bist and kum and kum[1] > 0 and (fk or 0) >= 2 and (o.get("pd") or 0) > 0:
+            o["potnot"] = not (m and med(o, "pd"))     # sektörde yeterli şirket yoksa endeks ortancası
+            o["pot"] = potansiyel(kum[0], o["fiyat"], o["pdeg"] / o["fiyat"], kum[1], fk, o["pd"],
+                                  m or med_endeks("fk"), med(o, "pd") or med_endeks("pd"))
     return sirketler
 
 
-def kart(o, ust="", kapali=False):
-    e = "blockquote expandable" if kapali else "blockquote"
-    ek = []
-    if o.get("nbf") is not None:
-        ek.append(f"{'🟢' if o['nbf'] < 0 else '⚪'} Net borç/FAVÖK: <b>{tr(o['nbf'], 1)}</b>" + (" (net nakit)" if o["nbf"] < 0 else ""))
-    if (o.get("kald") or 0) > 70 and not o["fin"]:
-        ek.append(f"🔴 Kaldıraç: <b>%{o['kald']:.0f}</b> (riskli)")
-    if o.get("fknot"):
-        ek.append("⭐ Sektörün en düşük F/K'sı")
-    if o.get("supheli"):
-        ek.append("⚠️ Kâr verisi tutarsız, F/K gösterilmedi")
-    return f"{ust}\n<{e}>{fiyat_satiri(o)}\n" + "\n".join([oran_metni(o)] + ek) + "</blockquote>"
-
-
 def bilanco_raporu():
-    y, kayit = [f"📊 <b>BİLANÇO TARAMASI</b>\n📅 {simdi():%d.%m.%Y}\n\n🟢 iyi  🟡 orta  🔴 zayıf  ⚪ bilgi"], {}
+    y, kayit = [f"💎 <b>FIRSAT LİSTESİ</b>\n📅 {simdi():%d.%m.%Y}\n\nKendi sektörüne göre ucuz, kâr eden, borcu yönetilebilir ve mali yapısı sağlam görünen şirketler"], {}
+    eski_liste, firsat, tumu, takvim = durum_oku().get("firsat") or {}, {}, set(), []
     for baslik, bayrak, liste, bist in (("NASDAQ 100", "🇺🇸", NASDAQ, False), ("BIST 100", "🇹🇷", [k + ".IS" for k in bist100()], True)):
         veri = []
         for s in liste:
@@ -848,7 +1106,15 @@ def bilanco_raporu():
             if o.get("bil"):
                 veri.append(o)
             time.sleep(0.5)
-        puanla(veri, bist)
+        ekler = []
+        for k in sektor_coz(SEKTOR_BIST if bist else SEKTOR_NASDAQ)[1]:    # endeks dışı benzer şirketler
+            s = k + (".IS" if bist else "")
+            if s not in liste:
+                o = oranlar(s, tam=True)
+                if o.get("pdeg"):
+                    ekler.append({**o, "ek": True})
+                time.sleep(0.5)
+        puanla(veri + ekler, bist)
         if bist:
             try:
                 hedef = kurum_hedefleri([o["kod"] for o in veri])
@@ -865,56 +1131,28 @@ def bilanco_raporu():
                     o["tavsiye"] = [f"{v}: {n}" for v, n in statistics_say(list(son.values())[:h[3]]) if v != "tavsiye yok"]
         for o in veri:
             kayit[o["kod"]] = {a: round(o[a], 2) if isinstance(o[a], float) else o[a]
-                               for a in ("fiyat", "fk", "fk_m", "fk_t", "pd", "pd_m", "pd_t", "pio", "hdf", "adil", "usd") if o.get(a) is not None}
-        y.append(f"━━━━━━━━━━━━━━\n{bayrak} <b>{baslik}</b>\n━━━━━━━━━━━━━━\n{len(veri)}/{len(liste)} şirket okundu")
-
-        one = sorted((o for o in veri if guclu(o)), key=lambda o: -o["hdf"][4])[:10]
-        if one:
-            y.append("⭐ <b>ÖNE ÇIKANLAR</b>\nF/K ve PD/DD sektörün altında, kurum hedefi en az %30 yukarıda. Eleme sonucudur, tavsiye değildir.\n"
-                     + "\n".join(f"🔥 <b>{o['kod']}</b> · hedef {yuzde(o['hdf'][4])}" for o in one))
-
-        y.append("🏆 <b>TABLOYA EN ÇOK UYAN 10 ŞİRKET</b>")
-        for i, o in enumerate(sorted(veri, key=lambda o: -o["puan"])[:10], 1):
-            y.append(kart(o, f"{i}. <b>{o['kod']}</b> · ✅ {sum(o['k'].values())}/{len(o['k'])} kriter · dönem {o['bil']:%m/%Y}"
-                             + (" · banka/finans" if o["fin"] else ""), kapali=True))
-
-        h15 = sorted((o for o in veri if o.get("hdf") and o["hdf"][3] >= 3), key=lambda o: -o["hdf"][4])[:15]
-        y.append("🎯 <b>KURUM HEDEFİ EN YÜKSEK 15 ŞİRKET</b>\nEn az 3 kurum · Kaynak: " + ("hedeffiyat.com.tr" if bist else "Yahoo Finance")
-                 if h15 else "🎯 Kurum hedefleri okunamadı.")
-        for o in h15:
-            ort, dus, yuk, n, f = o["hdf"]
-            y.append(f"{'🔥' if f >= 100 else '🟢' if f >= 30 else '🟡'} <b>{o['kod']} · {yuzde(f)}</b>\n💰 Fiyat: {para(o['fiyat'], o['usd'])}\n"
-                     f"🎯 Ortalama hedef: <b>{para(ort, o['usd'])}</b>\n⬇️ En düşük: {tr(dus)}\n⬆️ En yüksek: {tr(yuk)}\n🏦 {n} kurum"
-                     + ("\n📝 " + esc(", ".join(o["tavsiye"])) if o.get("tavsiye") else ""))
-
-        ucuz = sorted((o for o in veri if o.get("adil") and o["adil"][0] > o["fiyat"]), key=lambda o: -o["adil"][0] / o["fiyat"])[:15]
-        if ucuz:
-            y.append("⚖️ <b>ADİL DEĞERİN ALTINDA GÖRÜNENLER</b>\nSektör ortancasına göre kaba hesap, DCF değildir.")
-            for o in ucuz:
-                a, b, n = o["adil"]
-                y.append(f"🟢 <b>{o['kod']}</b>\n💰 Fiyat: {para(o['fiyat'], o['usd'])}\n⚖️ Adil değer: <b>{tr(a)} - {para(b, o['usd'])}</b>\n"
-                         f"❓ Neden: {n} çarpanın hepsi sektörün altında\n🔒 Güven: {'orta' if b < 1.5 * a else 'düşük'}")
-
+                               for a in ("fiyat", "fk", "fk_m", "fk_n", "pd", "pd_m", "pd_n", "grup", "pio", "hdf", "adil", "usd") if o.get(a) is not None}
+        aday = sorted((o for o in veri if firsat_puani(o) is not None), key=firsat_puani, reverse=True)[:FIRSAT_SAYISI[baslik]]
+        y.append(f"━━━━━━━━━━━━━━\n{bayrak} <b>{baslik}</b>\n━━━━━━━━━━━━━━\n{len(veri)} şirket içinden {len(aday)} aday")
+        y += [firsat_karti(o, n, bool(eski_liste) and o["kod"] not in eski_liste) for n, o in enumerate(aday, 1)]
+        if len(aday) < 3:          # güçlü aday azsa sektöründe ucuz duranları kısaca göster
+            goz = sorted((o for o in veri if o not in aday and (o.get("fk") or 0) >= 2 and not o.get("supheli") and (indirim(o) or 9) <= 0.7), key=indirim)[:5]
+            if goz:
+                y.append("👀 <b>Sektörüne göre göze çarpanlar</b> (bütün şartları geçemedi)\n" + "\n".join(
+                    f"• <b>{o['kod']}</b> ({o['grup']}): sektörünün %{100 * (1 - indirim(o)):.0f} altında" for o in goz))
+        firsat.update({o["kod"]: o["fiyat"] for o in aday})
+        tumu |= {o["kod"] for o in veri}
         g0 = simdi().date()
-        yakin = sorted((g, o["kod"], ne) for o in veri for g, ne in o.get("takvim", []) if g and g0 <= g <= g0 + timedelta(days=14))[:30]
-        if yakin:
-            y.append("📅 <b>ÖNÜMÜZDEKİ 14 GÜN</b>\n" + "\n".join(f"▫️ {g:%d.%m} · <b>{k}</b> · {ne}" for g, k, ne in yakin))
-
-        if bist:
-            y.append("🚀 <b>POTANSİYEL DEĞER</b>\nExcel formülünle, fiyatının üstünde çıkanların tamamı")
-            p = sorted((o for o in veri if o.get("pot") and o["pot"] > o["fiyat"]), key=lambda o: -o["pot"] / o["fiyat"])
-            onceki = ""
-            for o in p:
-                f = 100 * (o["pot"] / o["fiyat"] - 1)
-                sinif = ("⚪ AZ FIRSAT (%0-10)" if f <= 10 else "🟡 ORTA FIRSAT (%10-25)" if f <= 25
-                         else "🟢 YÜKSEK FIRSAT (%25-50)" if f <= 50 else "🔥 ÇOK BÜYÜK FIRSAT (%50 üzeri)")
-                if sinif != onceki:
-                    y.append(f"<b>{sinif}</b>")
-                    onceki = sinif
-                y.append(kart(o, f"{sinif[0]} <b>{o['kod']} · {yuzde(f)}</b>\n🚀 Potansiyel: <b>{para(o['pot'])}</b> ({o['kum'][0]}. çeyrek)", kapali=True))
-            y.append(f"ℹ️ {sum(1 for o in veri if o.get('pot'))}/{len(liste)} şirket hesaplanabildi" + ("" if p else ", fiyatının üstünde çıkan yok"))
+        takvim += sorted((g, o["kod"], ne) for o in aday for g, ne in o.get("takvim", []) if g and g0 <= g <= g0 + timedelta(days=14))
+    cikan = [k for k in eski_liste if k in tumu and k not in firsat]
+    if cikan:
+        y.append("↩️ <b>Listeden çıkanlar:</b> " + ", ".join(cikan))
+    if takvim:
+        y.append("📅 <b>Adayların önümüzdeki 14 günü</b>\n" + "\n".join(f"• {g:%d.%m} · <b>{k}</b> · {ne}" for g, k, ne in takvim))
+    y.append("ℹ️ Rakamlara göre ön elemedir, al tavsiyesi değildir. Almadan önce neden ucuz kaldığını araştır.")
     d = durum_oku()                # haberlerin altında göstermek için sakla
     if kayit:
+        d["firsat"] = firsat
         d["oran"] = {"tarih": f"{simdi():%d.%m.%Y}", "sirket": kayit}
         durum_yaz(d)
     gonder("\n\n".join(y))
@@ -956,12 +1194,15 @@ def canli():
         d["gunluk"] = d["haftalik"] = str(z.date())
         return durum_yaz(d)
     for p, hs in yeni.items():
-        if hs:
-            y.append(f"{BAYRAK[p]} <b>{p}</b>")
-            onceki = 0
-            for h in sorted(hs, key=lambda h: (h["kural"], h["zaman"])):
-                y.append((f"📌 <b>{h['kural']}) {KURAL[h['kural']]}</b>\n\n" if h["kural"] != onceki else "") + haber_yaz(h))
-                onceki = h["kural"]
+        onceki = None
+        for h in sorted(hs, key=lambda h: (h["kural"], h["zaman"])):
+            m = haber_yaz(h)
+            if not m:
+                continue
+            if onceki is None:
+                y.append(f"{BAYRAK[p]} <b>{p}</b>")
+            y.append((f"📌 <b>{h['kural']}) {KURAL[h['kural']]}</b>\n\n" if h["kural"] != onceki else "") + m)
+            onceki = h["kural"]
     if fiyat:
         y.append("🌍 <b>DİĞER VARLIKLAR</b>\n" + "\n".join(m for _, m in fiyat))
     if y:
@@ -978,30 +1219,34 @@ def rapor(baslik, bas, bit, kat):
     y = [f"<b>{baslik}</b>\n📅 Dönem: {bas:%d.%m.%Y}" + (f" - {bit:%d.%m.%Y}" if bit != bas else "")]
     for p, hs in haber.items():
         y.append(f"━━━━━━━━━━━━━━\n{BAYRAK[p]} <b>{p}</b>\n━━━━━━━━━━━━━━")
+        basta = len(y)
         for k in range(1, 10):
             grup = sorted((h for h in hs if h["kural"] == k), key=lambda h: h["zaman"], reverse=True)
             if k == 1:             # aynı şirketin günlük geri alımlarında yalnız sonuncu
                 grup = list({h["kod"]: h for h in reversed(grup)}.values())
-            satir = [haber_yaz(h) for h in grup[:SINIR]]
-            if len(grup) > SINIR:
-                satir.append(f"…ve {len(grup) - SINIR} bildirim daha")
-            if k == 6:             # BIST'te en çok 40 rapor satırı
+            satir = [m for m in map(haber_yaz, grup[:60]) if m]
+            # ayrıntı saatlik mesajda geldi: günlükte karne, haftalıkta alıntı da yazılmaz
+            satir = [re.sub(r"(?s)\n<blockquote expandable>" + ("" if kat == 2 else "<b>📊") + r".*?</blockquote>", "", m) for m in satir]
+            if len(satir) > SINIR:
+                satir = satir[:SINIR] + [f"…ve {len(satir) - SINIR} bildirim daha"]
+            if k == 6:             # en çok 10 rapor
                 try:
-                    satir = analist(bas, bit)[:25] if p == "NASDAQ 100" else kurum_raporlari(bist100(), bas, bit)[:40]
+                    satir = analist(bas, bit)[:10] if p == "NASDAQ 100" else kurum_raporlari(bist100(), bas, bit)[:10]
                 except Exception as e:
                     print("Kurum raporları:", e)
                     satir = ["Kurum raporları okunamadı."]
-            if k == 7 and p == "NASDAQ 100":
-                satir = ["Bu kural BIST için takip ediliyor."]
             if k == 7 and p == "BIST 100" and bit > bas:
                 try:
                     satir += bebek_fonlar(bit)
                 except Exception as e:
                     print("TEFAS:", e)
                     satir.append("Bebek fonlar taranamadı (TEFAS).")
-            bozuk = any(("SEC taranamadı" if p == "NASDAQ 100" else "KAP taranamadı") in e for e in eksik)
-            satir = satir or ["Taranamadı." if bozuk else "Önemli haber yok."]
+            if not satir:
+                continue
             y += [f"📌 <b>{k}) {KURAL[k]}</b>\n" + ("\n" if len(satir[0]) > 80 else "") + satir[0]] + satir[1:]
+        if len(y) == basta:
+            bozuk = any(("SEC taranamadı" if p == "NASDAQ 100" else "KAP taranamadı") in e for e in eksik)
+            y.append("Taranamadı." if bozuk else "Önemli haber yok.")
     y.append("━━━━━━━━━━━━━━\n🌍 <b>DİĞER VARLIKLAR</b>\n━━━━━━━━━━━━━━")
     y.append(f"📌 <b>10) {KURAL[10]}</b>\n" + ("\n".join(m for _, m in makro(bas, bit) + piyasa(bas, bit, kat)) or "Önemli haber yok."))
     if eksik:
@@ -1033,6 +1278,7 @@ def main():
         sys.exit("GitHub Secrets eksik: TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, SEC_EPOSTA")
     if os.environ.get("GITHUB_ACTIONS"):   # sırada beklerken önceki çalışmanın kaydettiği durumu al, yoksa kayıtlar çakışır
         subprocess.run(["git", "pull", "-q", "--ff-only"], check=False, timeout=120)
+    KARTLAR.update(durum_oku().get("kartlar") or {})
     komut = sys.argv[1] if len(sys.argv) > 1 else "saatlik"
     dun = simdi().date() - timedelta(days=1)
     {"saatlik": saatlik, "bilanco": bilanco_raporu,
