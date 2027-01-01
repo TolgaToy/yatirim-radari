@@ -121,6 +121,20 @@ def para(x, usd=False):            # 455,00 TL / 210,00 $
     return f"{tr(x)} {'$' if usd else 'TL'}"
 
 
+def buyuk(x, usd=False):           # 466,80 milyar TL / 3,20 trilyon $
+    for b, ad in ((1e12, "trilyon"), (1e9, "milyar"), (1e6, "milyon")):
+        if abs(x) >= b:
+            return f"{tr(x / b)} {ad} {'$' if usd else 'TL'}"
+    return para(x, usd)
+
+
+def fiyat_satiri(o):               # hisse fiyatı ve şirketin piyasa değeri
+    y = [f"💰 Hisse fiyatı: <b>{para(o['fiyat'], o.get('usd'))}</b>"] if o.get("fiyat") else []
+    if o.get("pdeg"):
+        y.append(f"🏦 Piyasa değeri: <b>{buyuk(o['pdeg'], o.get('usd'))}</b>")
+    return "\n".join(y)
+
+
 def yuzde(x):                      # %+33
     return f"%{x:+.0f}"
 
@@ -394,11 +408,21 @@ def guclu(o):                      # öne çıkan: bütün ölçütler aynı yö
             and (o.get("pio") if o.get("pio") is not None else 6) >= 6)
 
 
-def haber_yaz(h):                  # haberin altına son bilanço taramasındaki oranları ekler
+def haber_yaz(h):                  # haberin altına güncel fiyatı ve son bilanço taramasındaki oranları ekler
     kayit = durum_oku().get("oran") or {}
-    o = kayit.get("sirket", {}).get(h["kod"])
-    ek = oran_metni(o) if o else ""
-    return (h.get("metin") or kap_yaz(h)) + (f"\n<b>📊 Şirket karnesi</b> ({kayit['tarih']})\n{ek}" if ek else "")
+    o = dict(kayit.get("sirket", {}).get(h["kod"]) or {})
+    usd = h["kod"] in NASDAQ
+    i, eski = info(h["kod"] + ("" if usd else ".IS")), o.get("fiyat")
+    yeni, canli_mi = i.get("currentPrice"), False
+    if yeni:
+        o.update(fiyat=yeni, usd=usd, pdeg=i.get("marketCap"))
+        canli_mi = True
+        if o.get("hdf") and eski and 0.5 < yeni / eski < 2:    # hedef farkını güncel fiyata göre yenile
+            o["hdf"] = [*o["hdf"][:4], round(100 * (o["hdf"][0] / yeni - 1), 1)]
+    ust = fiyat_satiri(o)
+    oran = oran_metni(o)
+    return ((h.get("metin") or kap_yaz(h)) + (f"\n{ust}" + ("" if canli_mi else f" ({kayit.get('tarih')})") if ust else "")
+            + (f"\n<b>📊 Şirket karnesi</b> ({kayit['tarih']})\n{oran}" if oran and kayit.get("tarih") else ""))
 
 
 # ---------- SEC ----------
@@ -805,7 +829,7 @@ def kart(o, ust="", kapali=False):
         ek.append("⭐ Sektörün en düşük F/K'sı")
     if o.get("supheli"):
         ek.append("⚠️ Kâr verisi tutarsız, F/K gösterilmedi")
-    return f"{ust}\n<{e}>💰 Fiyat: <b>{para(o['fiyat'], o['usd'])}</b>\n" + "\n".join([oran_metni(o)] + ek) + "</blockquote>"
+    return f"{ust}\n<{e}>{fiyat_satiri(o)}\n" + "\n".join([oran_metni(o)] + ek) + "</blockquote>"
 
 
 def bilanco_raporu():
@@ -834,7 +858,7 @@ def bilanco_raporu():
                     o["tavsiye"] = [f"{v}: {n}" for v, n in statistics_say(list(son.values())[:h[3]]) if v != "tavsiye yok"]
         for o in veri:
             kayit[o["kod"]] = {a: round(o[a], 2) if isinstance(o[a], float) else o[a]
-                               for a in ("fiyat", "fk", "fk_m", "fk_t", "pd", "pd_m", "pd_t", "pio", "hdf", "adil", "usd") if o.get(a) is not None}
+                               for a in ("fiyat", "pdeg", "fk", "fk_m", "fk_t", "pd", "pd_m", "pd_t", "pio", "hdf", "adil", "usd") if o.get(a) is not None}
         y.append(f"━━━━━━━━━━━━━━\n{bayrak} <b>{baslik}</b>\n━━━━━━━━━━━━━━\n{len(veri)}/{len(liste)} şirket okundu")
 
         one = sorted((o for o in veri if guclu(o)), key=lambda o: -o["hdf"][4])[:10]
