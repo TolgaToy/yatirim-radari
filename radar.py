@@ -125,7 +125,10 @@ SEC_MADDE = {"1.01": (4, "Önemli sözleşme"), "2.01": (4, "Satın alma/elden �
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
 BAYRAK = {"NASDAQ 100": "🇺🇸", "BIST 100": "🇹🇷"}
 YONETICI_ALT_SINIR = 50000   # ABD yönetici alımlarında en düşük tutar ($)
-FIRSAT_SAYISI = {"BIST 100": 7, "NASDAQ 100": 5}
+FIRSAT_SAYISI = {"BIST 100": (7, 5, 3), "NASDAQ 100": (5, 3, 3)}   # her tür için en çok kaç şirket
+FIRSAT_TURU = (("💎 UCUZ VE SAĞLAM", "Sektörüne göre ucuz, kâr ediyor, borcu yönetilebilir"),
+               ("🔻 ÇOK UCUZLAMIŞ", "Kâr etmiyor olabilir; fiyatı ya da PD/DD'si çok düşmüş. Kazancı da riski de daha yüksek"),
+               ("🚀 TOPARLANAN", "Kâra yeni geçmiş ya da hem satışı hem kârı hızla artıyor, üstelik sektöründen pahalı değil"))
 SINIR = 15          # günlük/haftalık raporda bir başlıkta en çok kaç haber
 esc = html.escape
 simdi = lambda: datetime.now(TSI)
@@ -574,6 +577,30 @@ def firsat_puani(o):
             + 20 * min(hedef or 0, 100) / 100 + 15 * o["puan"])
 
 
+def dip_puani(o):                  # kâr şartı yok: defter değerine göre çok ucuz ya da sert düşmüş
+    if (o.get("pd") or 0) <= 0 or not o.get("pd_m"):
+        return None                # özkaynağı eksiye düşmüş şirket ucuz sayılmaz
+    r, d = o["pd"] / o["pd_m"], o.get("dusus") or 0
+    d = 0 if d > 85 else d         # bu kadar düşüş çoğunlukla bölünme kaynaklı veri hatasıdır
+    if not (r <= 0.55 or (d >= 45 and r < 0.9)):
+        return None
+    return 60 * (1 - r) + 0.6 * d
+
+
+def toparlanma_puani(o):           # tek başına kâr dönüşü ya da hızlı büyüme
+    (a, b), (s0, s1) = o.get("kar_q", (None, None)), o.get("satis", (None, None))
+    if a is None or b is None or a <= 0 or indirim(o) is None or indirim(o) > 1 or o.get("supheli"):
+        return None
+    buyume = 100 * (s0 / s1 - 1) if s0 and s1 and s1 > 0 else None
+    if b < 0:
+        puan = 60
+    elif b > 0 and a / b >= 1.5 and (o["fin"] or (buyume or 0) >= (40 if not o["usd"] else 15)):
+        puan = min(50, 20 * (a / b - 1))
+    else:
+        return None
+    return puan + min(max(buyume or 0, 0), 100) / 4 + 30 * (1 - indirim(o))
+
+
 def firsat_karti(o, sira, yeni):
     usd, arti, eksi = o["usd"], [], []
     for a, et, b in (("fk", "F/K", 1), ("pd", "PD/DD", 2)):
@@ -582,7 +609,15 @@ def firsat_karti(o, sira, yeni):
             fark = 100 * (x / m - 1)
             (arti if fark < 0 else eksi).append(f"{et} <b>{tr(x, b)}</b>, sektörü {tr(m, b)} (%{abs(fark):.0f} {'ucuz' if fark < 0 else 'pahalı'})")
     if o.get("pio") is not None:
-        arti.append(f"Piotroski <b>{o['pio']}/9</b>")
+        (arti if o["pio"] >= 5 else eksi).append(f"Piotroski <b>{o['pio']}/9</b>" + ("" if o["pio"] >= 5 else " (zayıf)"))
+    if 20 <= (o.get("dusus") or 0) <= 85:
+        arti.append(f"Son 1 yılın zirvesinden <b>%{o['dusus']:.0f} aşağıda</b>")
+    if (o.get("fk") or 0) < 0:
+        eksi.append("<b>Son 12 ayda zarar etti</b>")
+    elif 0 < (o.get("fk") or 0) < 2 or o.get("supheli"):
+        eksi.append("Kârı olağandışı yüksek görünüyor, tek seferlik gelir olabilir")
+    if not o["fin"] and (o.get("kald") or 0) > 70:
+        eksi.append(f"Borcu yüksek: varlıklarının %{o['kald']:.0f}'i borç")
     a, b = o.get("kar_q", (None, None))
     if a and b and b > 0:
         fark = 100 * (a / b - 1)
@@ -591,9 +626,13 @@ def firsat_karti(o, sira, yeni):
             eksi.append("Kâr olağanüstü sıçramış, geçici olabilir; F/K bu yüzden düşük görünebilir")
     elif a and b and b < 0:
         arti.append("Geçen yılın aynı çeyreğinde zarardaydı, <b>kâra geçti</b>")
+    elif a and b and a < 0 < b:
+        eksi.append("Geçen yılın aynı çeyreğinde kârdaydı, <b>zarara geçti</b>")
+    if a and b and a < 0 and b < 0:
+        (arti if a > b else eksi).append("Son çeyrek zararı geçen yıla göre " + ("azaldı" if a > b else "arttı"))
     h = o.get("hdf")
     if h:
-        arti.append(f"{h[3]} kurumun ortalama hedefi <b>{para(h[0], usd)} ({yuzde(h[4])})</b>")
+        (arti if h[4] > 0 else eksi).append(f"{h[3]} kurumun ortalama hedefi <b>{para(h[0], usd)} ({yuzde(h[4])})</b>")
         if h[3] < 3:
             eksi.append("Hedef veren kurum az")
     else:
@@ -967,6 +1006,8 @@ def oranlar(sembol, tam=False):
                         round(100 * (h / o["fiyat"] - 1), 1)]
         gunu = lambda ad: datetime.fromtimestamp(i[ad], TSI).date() if i.get(ad) else None
         o["takvim"] = [(gunu("earningsTimestampStart") or gunu("earningsTimestamp"), "bilanço"), (gunu("exDividendDate"), "temettü hak kullanımı")]
+        zirve = i.get("fiftyTwoWeekHigh")
+        o["dusus"] = 100 * (1 - o["fiyat"] / zirve) if zirve else None    # 52 haftanın zirvesine uzaklık
         kar, fav, ciro = i.get("netIncomeToCommon"), i.get("ebitda"), i.get("totalRevenue")
         o["fk"] = pdeg / (kar * kur) if kar else None
         o["roe"] = kar / ozs if kar and ozs and ozs > 0 else None
@@ -1097,7 +1138,7 @@ def puanla(sirketler, bist):
 
 
 def bilanco_raporu():
-    y, kayit = [f"💎 <b>FIRSAT LİSTESİ</b>\n📅 {simdi():%d.%m.%Y}\n\nKendi sektörüne göre ucuz, kâr eden, borcu yönetilebilir ve mali yapısı sağlam görünen şirketler"], {}
+    y, kayit = [f"💎 <b>FIRSAT LİSTESİ</b>\n📅 {simdi():%d.%m.%Y}\n\nÜç ayrı fırsat türü; bir şirketin hepsine birden uyması gerekmez"], {}
     eski_liste, firsat, tumu, takvim = durum_oku().get("firsat") or {}, {}, set(), []
     for baslik, bayrak, liste, bist in (("NASDAQ 100", "🇺🇸", NASDAQ, False), ("BIST 100", "🇹🇷", [k + ".IS" for k in bist100()], True)):
         veri = []
@@ -1132,14 +1173,15 @@ def bilanco_raporu():
         for o in veri:
             kayit[o["kod"]] = {a: round(o[a], 2) if isinstance(o[a], float) else o[a]
                                for a in ("fiyat", "fk", "fk_m", "fk_n", "pd", "pd_m", "pd_n", "grup", "pio", "hdf", "adil", "usd") if o.get(a) is not None}
-        aday = sorted((o for o in veri if firsat_puani(o) is not None), key=firsat_puani, reverse=True)[:FIRSAT_SAYISI[baslik]]
+        aday, bolum = [], []
+        for (ad, acik), puan, n in zip(FIRSAT_TURU, (firsat_puani, dip_puani, toparlanma_puani), FIRSAT_SAYISI[baslik]):
+            sec = sorted((o for o in veri if o not in aday and puan(o) is not None), key=puan, reverse=True)[:n]
+            if sec:                # bir şirket yalnız ilk uyduğu türde yazılır
+                bolum.append(f"<b>{ad}</b>\n<i>{acik}</i>")
+                bolum += [firsat_karti(o, k, bool(eski_liste) and o["kod"] not in eski_liste) for k, o in enumerate(sec, 1)]
+                aday += sec
         y.append(f"━━━━━━━━━━━━━━\n{bayrak} <b>{baslik}</b>\n━━━━━━━━━━━━━━\n{len(veri)} şirket içinden {len(aday)} aday")
-        y += [firsat_karti(o, n, bool(eski_liste) and o["kod"] not in eski_liste) for n, o in enumerate(aday, 1)]
-        if len(aday) < 3:          # güçlü aday azsa sektöründe ucuz duranları kısaca göster
-            goz = sorted((o for o in veri if o not in aday and (o.get("fk") or 0) >= 2 and not o.get("supheli") and (indirim(o) or 9) <= 0.7), key=indirim)[:5]
-            if goz:
-                y.append("👀 <b>Sektörüne göre göze çarpanlar</b> (bütün şartları geçemedi)\n" + "\n".join(
-                    f"• <b>{o['kod']}</b> ({o['grup']}): sektörünün %{100 * (1 - indirim(o)):.0f} altında" for o in goz))
+        y += bolum
         firsat.update({o["kod"]: o["fiyat"] for o in aday})
         tumu |= {o["kod"] for o in veri}
         g0 = simdi().date()
@@ -1285,5 +1327,10 @@ def main():
      "test": lambda: rapor("🧪 DENEME RAPORU", dun, dun, 1)}[komut]()
 
 
+def gonder(m):
+    print("<<<MESAJ", len(m))
+    print(m)
+
+
 if __name__ == "__main__":
-    main()
+    bilanco_raporu()
